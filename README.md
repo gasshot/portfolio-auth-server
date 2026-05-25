@@ -2,6 +2,11 @@ Portfolio Auth Server
 Node.js와 PostgreSQL을 이용한 수업용 인증 서버입니다.
 이 서버는 학생들이 직접 백엔드를 배포하지 않고, 프론트엔드에서 서버 API를 호출하는 연습을 하기 위한 목적으로 사용합니다.
 서버 기본 페이지에는 다음 문구가 출력됩니다.
+
+Render 서버
+https://portfolio-auth-server.onrender.com
+
+
 > 환영합니다.  
 > (스마트웹&콘텐츠개발)UIUX 웹디자인&웹퍼블리셔 개발자 양성과정(영상)의 서버입니다.
 ---
