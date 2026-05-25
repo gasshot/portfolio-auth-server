@@ -16,6 +16,21 @@ app.use(express.json());
 // 외부 프론트 요청 허용
 app.use(cors());
 
+// 요청 기록 미들웨어
+app.use(function (req, res, next) {
+  const startTime = Date.now();
+
+  res.on("finish", function () {
+    const duration = Date.now() - startTime;
+
+    console.log(
+      `[${new Date().toISOString()}] ${req.method} ${req.originalUrl} ${res.statusCode} ${duration}ms`,
+    );
+  });
+
+  next();
+});
+
 // DB 연결
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
@@ -69,9 +84,13 @@ app.get("/", function (req, res) {
       <meta charset="UTF-8" />
       <title>서버 안내</title>
       <style>
+        * {
+          box-sizing: border-box;
+        }
+
         body {
           margin: 0;
-          height: 100vh;
+          min-height: 100vh;
           display: flex;
           justify-content: center;
           align-items: center;
@@ -80,6 +99,7 @@ app.get("/", function (req, res) {
         }
 
         .box {
+          width: 420px;
           padding: 40px;
           background-color: white;
           border-radius: 12px;
@@ -93,18 +113,134 @@ app.get("/", function (req, res) {
         }
 
         p {
-          font-size: 18px;
+          font-size: 16px;
           color: #555;
+          line-height: 1.6;
+        }
+
+        .admin-area {
+          margin-top: 32px;
+          padding-top: 24px;
+          border-top: 1px solid #ddd;
+        }
+
+        input {
+          width: 100%;
+          padding: 12px;
+          margin-top: 8px;
+          margin-bottom: 12px;
+          border: 1px solid #ccc;
+          border-radius: 8px;
+          font-size: 14px;
+        }
+
+        button {
+          width: 100%;
+          padding: 12px;
+          border: none;
+          border-radius: 8px;
+          background-color: #d93025;
+          color: white;
+          font-size: 15px;
+          cursor: pointer;
+        }
+
+        button:hover {
+          background-color: #b3261e;
+        }
+
+        #result {
+          margin-top: 16px;
+          padding: 12px;
+          min-height: 44px;
+          background-color: #f7f7f7;
+          border-radius: 8px;
+          color: #333;
+          font-size: 14px;
+          text-align: left;
+          white-space: pre-wrap;
+        }
+
+        .warning {
+          font-size: 13px;
+          color: #777;
         }
       </style>
     </head>
     <body>
       <div class="box">
         <h1>환영합니다.</h1>
+
         <p>
           (스마트웹&amp;콘텐츠개발)UIUX 웹디자인&amp;웹퍼블리셔 개발자 양성과정(영상)의 서버입니다.
         </p>
+
+        <div class="admin-area">
+          <h2>DB 초기화</h2>
+
+          <p class="warning">
+            users 테이블의 모든 회원 데이터가 삭제됩니다.<br />
+            수업 테스트용으로만 사용하십시오.
+          </p>
+
+          <input
+            id="resetKey"
+            type="password"
+            placeholder="RESET_KEY를 입력하세요"
+          />
+
+          <button id="resetBtn">DB 초기화 실행</button>
+
+          <div id="result">초기화 결과가 여기에 표시됩니다.</div>
+        </div>
       </div>
+
+      <script>
+        const resetBtn = document.getElementById("resetBtn");
+        const resetKeyInput = document.getElementById("resetKey");
+        const resultBox = document.getElementById("result");
+
+        resetBtn.addEventListener("click", async function () {
+          const resetKey = resetKeyInput.value;
+
+          if (!resetKey) {
+            resultBox.textContent = "RESET_KEY를 입력하세요.";
+            return;
+          }
+
+          const isConfirmed = confirm(
+            "정말 DB를 초기화하시겠습니까? users 테이블의 모든 데이터가 삭제됩니다."
+          );
+
+          if (!isConfirmed) {
+            resultBox.textContent = "초기화를 취소했습니다.";
+            return;
+          }
+
+          try {
+            resultBox.textContent = "DB 초기화 요청 중입니다...";
+
+            const response = await fetch("/api/admin/truncate-users", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "x-reset-key": resetKey,
+              },
+              body: JSON.stringify({
+                confirm: "TRUNCATE",
+              }),
+            });
+
+            const data = await response.json();
+
+            resultBox.textContent =
+              "상태 코드: " + response.status + "\\n" +
+              "메시지: " + data.message;
+          } catch (error) {
+            resultBox.textContent = "요청 중 오류가 발생했습니다.";
+          }
+        });
+      </script>
     </body>
     </html>
   `);
@@ -113,6 +249,8 @@ app.get("/", function (req, res) {
 // 2. 회원가입
 app.post("/api/auth/register", async function (req, res) {
   try {
+    console.log("[회원가입 요청]", req.body.username);
+
     const { username, password, name } = req.body;
 
     if (!username || !password || !name) {
@@ -132,18 +270,23 @@ app.post("/api/auth/register", async function (req, res) {
       [username, passwordHash, name],
     );
 
+    console.log("[회원가입 성공]", result.rows[0].username);
+
     res.status(201).json({
       message: "회원가입 성공",
       user: result.rows[0],
     });
   } catch (error) {
     if (error.code === "23505") {
+      console.log("[회원가입 실패] 이미 사용 중인 아이디");
+
       return res.status(409).json({
         message: "이미 사용 중인 아이디입니다.",
       });
     }
 
-    console.error(error);
+    console.error("[회원가입 오류]", error);
+
     res.status(500).json({
       message: "서버 오류가 발생했습니다.",
     });
@@ -153,6 +296,8 @@ app.post("/api/auth/register", async function (req, res) {
 // 3. 로그인
 app.post("/api/auth/login", async function (req, res) {
   try {
+    console.log("[로그인 요청]", req.body.username);
+
     const { username, password } = req.body;
 
     if (!username || !password) {
@@ -171,6 +316,8 @@ app.post("/api/auth/login", async function (req, res) {
     );
 
     if (result.rows.length === 0) {
+      console.log("[로그인 실패] 존재하지 않는 아이디:", username);
+
       return res.status(401).json({
         message: "아이디 또는 비밀번호가 올바르지 않습니다.",
       });
@@ -181,6 +328,8 @@ app.post("/api/auth/login", async function (req, res) {
     const isValid = await bcrypt.compare(password, user.password_hash);
 
     if (!isValid) {
+      console.log("[로그인 실패] 비밀번호 불일치:", username);
+
       return res.status(401).json({
         message: "아이디 또는 비밀번호가 올바르지 않습니다.",
       });
@@ -198,6 +347,8 @@ app.post("/api/auth/login", async function (req, res) {
       },
     );
 
+    console.log("[로그인 성공]", user.username);
+
     res.json({
       message: "로그인 성공",
       token: token,
@@ -208,7 +359,8 @@ app.post("/api/auth/login", async function (req, res) {
       },
     });
   } catch (error) {
-    console.error(error);
+    console.error("[로그인 오류]", error);
+
     res.status(500).json({
       message: "서버 오류가 발생했습니다.",
     });
@@ -217,25 +369,33 @@ app.post("/api/auth/login", async function (req, res) {
 
 // 4. 내 정보 확인
 app.get("/api/me", auth, function (req, res) {
+  console.log("[내 정보 확인]", req.user.username);
+
   res.json({
     message: "내 정보 확인 성공",
     user: req.user,
   });
 });
 
-// DB 데이터 초기화 API
+// 5. DB 데이터 초기화 API
 app.post("/api/admin/truncate-users", async function (req, res) {
   try {
+    console.log("[DB 초기화 요청]");
+
     const resetKey = req.headers["x-reset-key"];
     const { confirm } = req.body;
 
     if (resetKey !== process.env.RESET_KEY) {
+      console.log("[DB 초기화 실패] RESET_KEY 불일치");
+
       return res.status(403).json({
         message: "초기화 권한이 없습니다.",
       });
     }
 
     if (confirm !== "TRUNCATE") {
+      console.log("[DB 초기화 실패] confirm 값 불일치");
+
       return res.status(400).json({
         message: "confirm 값으로 TRUNCATE를 보내야 합니다.",
       });
@@ -243,19 +403,19 @@ app.post("/api/admin/truncate-users", async function (req, res) {
 
     await pool.query("TRUNCATE TABLE users RESTART IDENTITY CASCADE;");
 
+    console.log("[DB 초기화 성공] users 테이블 데이터 삭제 완료");
+
     res.json({
       message: "users 테이블 데이터가 초기화되었습니다.",
     });
   } catch (error) {
-    console.error(error);
+    console.error("[DB 초기화 오류]", error);
 
     res.status(500).json({
       message: "DB 초기화 중 오류가 발생했습니다.",
     });
   }
 });
-
-
 
 // 서버 실행
 initDB()
